@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Pulse Ring</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #07080f; overflow: hidden; display: grid; place-items: center; }
+  canvas { display: block; touch-action: none; cursor: pointer; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+// Pulse Ring: a timing game. Tap when the growing pulse overlaps the target ring.
+const W = 480, H = 720;
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+cv.width = W; cv.height = H;
+function fit() { const s = Math.min((innerWidth || W) / W, (innerHeight || H) / H); cv.style.width = W * s + "px"; cv.style.height = H * s + "px"; }
+addEventListener("resize", fit); fit();
+let ac;
+function beep(f, d = 0.1, type = "sine", v = 0.06) {
+  try {
+    ac = ac || new AudioContext();
+    const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
+    o.type = type; o.frequency.value = f; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(1e-4, t + d);
+    o.connect(g).connect(ac.destination); o.start(t); o.stop(t + d);
+  } catch (e) {}
+}
+const load = k => { try { return +localStorage.getItem(k) || 0; } catch (e) { return 0; } };
+const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+function txt(s, x, y, size, color = "#fff", align = "center") {
+  ctx.font = `bold ${size}px system-ui, sans-serif`; ctx.fillStyle = color; ctx.textAlign = align; ctx.fillText(s, x, y);
+}
+
+const GOOD = 18, PERFECT = 6; // allowed distance in pixels between pulse and target
+const G = { state: "menu", score: 0, best: load("pulseRingBest"), lives: 3, target: 120, r: 0, speed: 140,
+  flash: 0, msg: "", msgT: 0, t: 0, deadT: 0, streak: 0, rings: [] };
+
+function next() { G.target = 60 + Math.random() * 150; G.r = 0; }
+function start() { G.state = "play"; G.score = 0; G.lives = 3; G.speed = 140; G.streak = 0; next(); }
+function say(m) { G.msg = m; G.msgT = 0.7; }
+function miss() {
+  G.lives--; G.flash = 1; G.streak = 0; say("MISS"); beep(140, 0.25, "sawtooth");
+  if (G.lives <= 0) {
+    G.state = "dead"; G.deadT = 0;
+    if (G.score > G.best) { G.best = G.score; save("pulseRingBest", G.best); }
+  } else next();
+}
+function tap() {
+  if (G.state !== "play") { if (G.state === "dead" && G.deadT < 0.5) return; start(); return; }
+  const d = Math.abs(G.r - G.target);
+  if (d > GOOD) { miss(); return; }
+  G.streak++;
+  const perfect = d <= PERFECT;
+  G.score += (perfect ? 3 : 1) + Math.floor(G.streak / 5);
+  say(perfect ? "PERFECT +3" : "GOOD +1");
+  beep(perfect ? 880 : 620, 0.12, "triangle");
+  G.rings.push({ r: G.target, a: 1 });
+  G.speed = Math.min(430, G.speed + 9);
+  next();
+}
+cv.addEventListener("pointerdown", e => { e.preventDefault(); tap(); });
+addEventListener("keydown", e => { if (e.code === "Space" && !e.repeat) { e.preventDefault(); tap(); } });
+
+function update(dt) {
+  G.t += dt; G.flash = Math.max(0, G.flash - dt * 3); G.msgT = Math.max(0, G.msgT - dt);
+  for (const r of G.rings) { r.r += 160 * dt; r.a -= dt * 2; }
+  G.rings = G.rings.filter(r => r.a > 0);
+  if (G.state === "dead") G.deadT += dt;
+  if (G.state !== "play") return;
+  G.r += G.speed * dt;
+  if (G.r > G.target + GOOD) miss();
+}
+
+function ring(r, width, color) { ctx.lineWidth = width; ctx.strokeStyle = color; ctx.beginPath(); ctx.arc(W / 2, H / 2, Math.max(0, r), 0, 7); ctx.stroke(); }
+
+function draw() {
+  ctx.fillStyle = "#0b0d1c"; ctx.fillRect(0, 0, W, H);
+  if (G.state === "menu") {
+    ring(120 + Math.sin(G.t * 2) * 30, 6, "#7c5cff");
+    txt("PULSE RING", W / 2, 150, 48);
+    txt("Tap when the pulse meets the ring.", W / 2, 560, 18, "#b9c0e0");
+    txt("Dead centre is PERFECT. 3 misses and it is over.", W / 2, 588, 18, "#b9c0e0");
+    txt("CLICK, TAP OR SPACE", W / 2, 650, 20, "#7fe0ff");
+    if (G.best) txt("Best " + G.best, W / 2, 190, 16, "#b9c0e0");
+    return;
+  }
+  ring(G.target, GOOD * 2, "rgba(124,92,255,0.25)");
+  ring(G.target, PERFECT * 2, "rgba(124,92,255,0.9)");
+  for (const r of G.rings) ring(r.r, 4, `rgba(127,224,255,${r.a})`);
+  if (G.state === "play") {
+    ctx.shadowColor = "#7fe0ff"; ctx.shadowBlur = 18; ring(G.r, 5, "#fff"); ctx.shadowBlur = 0;
+  }
+  txt(String(G.score), W / 2, 90, 60);
+  txt("BEST " + G.best, W / 2, 116, 14, "#b9c0e0");
+  txt("♥".repeat(Math.max(0, G.lives)), W / 2, 150, 26, "#ff4d6d");
+  if (G.streak >= 5) txt("STREAK " + G.streak, W / 2, 660, 18, "#ffd23a");
+  if (G.msgT > 0) { ctx.globalAlpha = Math.min(1, G.msgT * 2); txt(G.msg, W / 2, H / 2 + 8, 24, G.msg === "MISS" ? "#ff4d6d" : "#ffd23a"); ctx.globalAlpha = 1; }
+  if (G.flash > 0) { ctx.fillStyle = `rgba(255,77,109,${G.flash * 0.3})`; ctx.fillRect(0, 0, W, H); }
+  if (G.state === "dead") {
+    ctx.fillStyle = "rgba(7,8,15,0.75)"; ctx.fillRect(0, 0, W, H);
+    txt("GAME OVER", W / 2, 300, 46); txt("Score " + G.score, W / 2, 350, 28, "#ffd23a");
+    txt(G.score >= G.best && G.score > 0 ? "New best!" : "Best " + G.best, W / 2, 382, 16, "#b9c0e0");
+    if (G.deadT > 0.5) txt("TAP TO RETRY", W / 2, 440, 20, "#7fe0ff");
+  }
+}
+
+let last = performance.now();
+function frame(now) { const dt = Math.min(0.033, (now - last) / 1000); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
